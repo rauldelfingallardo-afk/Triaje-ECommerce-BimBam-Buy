@@ -1,8 +1,7 @@
+#from langchain_classic.chains.combine_documents import create_stuff_documents_chain
 import os
 import time
-from pathlib import Path
 from typing import Dict
-from dotenv import load_dotenv
 from langchain_community.document_loaders import PyMuPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_google_genai import GoogleGenerativeAIEmbeddings, ChatGoogleGenerativeAI
@@ -10,24 +9,21 @@ from langchain_community.vectorstores import FAISS
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_classic.chains.combine_documents import create_stuff_documents_chain
 
-load_dotenv()
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+# Importamos la configuración centralizada
+from src.config import GEMINI_API_KEY, MODEL_LLM, MODEL_EMBEDDINGS, DOCS_DIR, INDEX_PATH
 
 llm = ChatGoogleGenerativeAI(
-    model="gemini-2.5-flash",
+    model=MODEL_LLM,
     temperature=0,
     google_api_key=GEMINI_API_KEY
 )
 
 modelo_embeddings = GoogleGenerativeAIEmbeddings(
-    model="models/gemini-embedding-001",
+    model=MODEL_EMBEDDINGS,
     google_api_key=GEMINI_API_KEY
 )
 
-INDEX_PATH = "faiss_index_bimbam"
-
 def obtener_retriever():
-    # Si ya existe el índice guardado, lo carga al instante sin gastar cuota de API
     if os.path.exists(INDEX_PATH):
         vectorstore = FAISS.load_local(
             INDEX_PATH, 
@@ -36,18 +32,16 @@ def obtener_retriever():
         )
     else:
         docs = []
-        for documento in Path("docs").glob("*.pdf"):
+        for documento in DOCS_DIR.glob("*.pdf"):
             loader = PyMuPDFLoader(str(documento))
             docs.extend(loader.load())
         
         if not docs:
-            raise ValueError("No se encontraron archivos PDF en la carpeta 'docs/'.")
+            raise ValueError(f"No se encontraron archivos PDF en: {DOCS_DIR}")
 
-        # Chunks más grandes = menos peticiones a la API y mejor contexto
         splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=100)
         chunks = splitter.split_documents(docs)
 
-        # Procesar en lotes de 40 para respetar el límite gratuito de 100 RPM
         batch_size = 40
         vectorstore = None
 
@@ -58,7 +52,6 @@ def obtener_retriever():
             else:
                 vectorstore.add_documents(lote)
             
-            # Si quedan más lotes, esperar 65 segundos para reiniciar el minuto de cuota
             if i + batch_size < len(chunks):
                 time.sleep(65)
 
